@@ -17,11 +17,17 @@ from rest_framework.exceptions import PermissionDenied, ValidationError
 
 
 # DB Table And Serializers
-from features.models import CustomUser
-from features.serializers import UserCreateSerializer, LoginSerializer, CustomerSerializer
+from features.models import CustomUser, Loan, RepaymentHistory
+from features.serializers import UserCreateSerializer, LoginSerializer, CustomerSerializer, LoanSerializer, LoanRepaymentSerializer
 
 # JWT Modules
 from rest_framework_simplejwt.tokens import RefreshToken
+
+# To Restrict Concurrent DB Calls
+from django.db import transaction
+
+from decimal import Decimal
+
 
 # Customer Creation API 
 class UserCreateViewSet(ModelViewSet):
@@ -65,7 +71,7 @@ class UserCreateViewSet(ModelViewSet):
     
 # User, Employee And Manager Login API 
 class LoginView(APIView):
-    authentication_classes = []  # No token required
+    authentication_classes = []  
     permission_classes = []
 
     def post(self, request):
@@ -91,12 +97,12 @@ class CustomerDetails(APIView):
     def get(self, request,customer_id=None):
         user = request.user
 
-        # 🔹 CASE 1: CUSTOMER → can see ONLY own data
+        # CASE 1: CUSTOMER → can see ONLY own data
         if user.role == 'customer':
             serializer = CustomerSerializer(user)
             return Response(serializer.data)
 
-        # 🔹 CASE 2: EMPLOYEE / MANAGER → customer_id REQUIRED
+        # CASE 2: EMPLOYEE / MANAGER → customer_id REQUIRED
         if not customer_id:
             return Response(
                 {"error": "customer_id is required"},
@@ -116,3 +122,79 @@ class CustomerDetails(APIView):
 
         serializer = CustomerSerializer(customer)
         return Response(serializer.data)
+
+
+class ProvideLoad(viewsets.ModelViewSet):
+    queryset = Loan.objects.all()
+    serializer_class = LoanSerializer
+    permission_classes = [IsAuthenticated,IsManager]
+
+
+class LoanRepay(APIView):
+    permission_classes = [IsAuthenticated, IsCustomerEmployeeOrManager]
+
+    @transaction.atomic
+    def post(self, request):
+        serializer = LoanRepaymentSerializer(
+            data=request.data,
+            context={"request": request}
+        )
+        serializer.is_valid(raise_exception=True)
+
+        loan = serializer.validated_data["loan"]
+        amount = serializer.validated_data["amount"]
+
+        loan.amount_paid += amount
+
+        if loan.amount_paid == loan.total_amount:
+            loan.status = "completed"
+
+        loan.save(update_fields=["amount_paid", "status"])
+
+        RepaymentHistory.objects.create(
+            loan=loan,
+            amount_paid=amount,
+            amount_due=loan.pending_amount()
+        )
+
+        return Response(
+            {
+                "message": "Repayment successful",
+                "loan_id": loan.id,
+                "paid_amount": str(amount),
+                "total_paid": str(loan.amount_paid),
+                "pending_amount": str(loan.pending_amount()),
+                "status": loan.status,
+            },
+            status=status.HTTP_200_OK
+        )
+
+
+
+class ApplyInterestAPI(APIView):
+    permission_classes = [IsAuthenticated, IsManager]
+
+    def post(self, request):
+        interest_percent = request.data.get("interest_percent")
+
+        from features.tasks import apply_interest_to_all_accounts
+        try:
+            interest_percent = Decimal(interest_percent)
+            if interest_percent <= 0:
+                raise ValueError
+        except Exception:
+            return Response(
+                {"error": "Invalid interest percent"},
+                status=400
+            )
+
+        # apply_interest_to_all_accounts(str(interest_percent))
+
+        apply_interest_to_all_accounts.delay(str(interest_percent))
+        
+
+
+        return Response(
+            {"message": "Interest application started"},
+            status=202
+        )

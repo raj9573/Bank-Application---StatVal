@@ -4,6 +4,7 @@ from django.db import models
 
 from django.contrib.auth.models import AbstractBaseUser, BaseUserManager, PermissionsMixin
 
+from features.utils.models import BaseModel
 
 class CustomUserManager(BaseUserManager):
     def create_user(self, email, mobile_number, role, password=None,customer_id=None):
@@ -59,7 +60,7 @@ class CustomUser(AbstractBaseUser, PermissionsMixin):
 
 
 
-class BankAccount(models.Model):
+class BankAccount(BaseModel):
     user = models.OneToOneField(
         CustomUser,
         on_delete=models.CASCADE,
@@ -74,7 +75,7 @@ class BankAccount(models.Model):
         return f"Account - {self.user.email}"
 
 
-class Loan(models.Model):
+class Loan(BaseModel):
     STATUS_CHOICES = (
         ('pending', 'Pending'),
         ('completed', 'Completed'),
@@ -113,3 +114,11 @@ class InterestApplicationLog(models.Model):
         return f"Interest applied to {self.account.user.email}"
 
 
+class RepaymentHistory(BaseModel):
+    loan = models.ForeignKey(Loan,on_delete=models.CASCADE)
+    amount_paid = models.DecimalField(max_digits=12, decimal_places=2, default=0.00)
+    amount_due = models.DecimalField(max_digits=12, decimal_places=2, default=0.00)
+
+    def __str__(self):
+
+        return str(self.loan.id) + ' - ' + str(self.amount_paid) + ' - ' + str(self.amount_due)  

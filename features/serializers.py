@@ -1,8 +1,9 @@
 from rest_framework import serializers
-from .models import CustomUser, BankAccount
+from .models import CustomUser, BankAccount, Loan
 from django.contrib.auth import authenticate
 from rest_framework import serializers
-from features.utils import generate_customer_id, generate_account_number
+from features.utils.utils import generate_customer_id, generate_account_number
+from decimal import Decimal
 
 # Create user
 class UserCreateSerializer(serializers.ModelSerializer):
@@ -64,3 +65,128 @@ class LoginSerializer(serializers.Serializer):
 
         data['user'] = user
         return data
+
+
+class LoanSerializer(serializers.ModelSerializer):
+    customer_id = serializers.CharField(write_only=True)
+    pending_amount = serializers.SerializerMethodField(read_only=True)
+
+    class Meta:
+        model = Loan
+        fields = [
+            "id", "customer_id", "total_amount", "amount_paid", "status", "pending_amount", "created_at",
+        ]
+        read_only_fields = ["amount_paid", "status", "created_at"]
+
+    def get_pending_amount(self, obj):
+        return obj.pending_amount()
+
+    def validate_customer_id(self, value):
+        try:
+            user = CustomUser.objects.get(customer_id=value, role="customer")
+        except CustomUser.DoesNotExist:
+            raise serializers.ValidationError("Invalid customer ID")
+        return value
+
+    def create(self, validated_data):
+        customer_id = validated_data.pop("customer_id")
+
+        user = CustomUser.objects.get(customer_id=customer_id, role="customer")
+
+        try:
+            account = BankAccount.objects.get(user=user)
+        except BankAccount.DoesNotExist:
+            raise serializers.ValidationError("Bank account not found for this customer")
+
+        loan = Loan.objects.create(
+            account=account,
+            total_amount=validated_data["total_amount"],
+            amount_paid=0,
+            status="pending",
+        )
+
+        return loan
+
+
+class LoanRepaymentSerializer(serializers.Serializer):
+    loan_id = serializers.IntegerField(required=False)
+    customer_id = serializers.CharField(required=False)
+    amount = serializers.DecimalField(max_digits=12, decimal_places=2)
+
+    def validate(self, attrs):
+        request = self.context["request"]
+        user = request.user
+        amount = attrs["amount"]
+
+        if amount <= Decimal("0.00"):
+            raise serializers.ValidationError("Amount must be greater than zero")
+
+        loan = None
+
+        if user.role == "customer":
+
+            if "customer_id" in attrs:
+                raise serializers.ValidationError(
+                    "Customer ID is not allowed for customer payments"
+                )
+
+            if "loan_id" in attrs:
+                try:
+                    loan = Loan.objects.get(
+                        id=attrs["loan_id"],
+                        account__user=user,
+                        status="pending"
+                    )
+                except Loan.DoesNotExist:
+                    raise serializers.ValidationError("No active loan found")
+
+            else:
+                try:
+                    loan = Loan.objects.get(
+                        account__user=user,
+                        status="pending"
+                    )
+                except Loan.DoesNotExist:
+                    raise serializers.ValidationError("No active loan")
+
+        else:
+
+            if "loan_id" in attrs:
+                try:
+                    loan = Loan.objects.get(
+                        id=attrs["loan_id"],
+                        status="pending"
+                    )
+                except Loan.DoesNotExist:
+                    raise serializers.ValidationError("No active loan found")
+
+            elif "customer_id" in attrs:
+                try:
+                    customer = CustomUser.objects.get(
+                        customer_id=attrs["customer_id"],
+                        role="customer"
+                    )
+                except CustomUser.DoesNotExist:
+                    raise serializers.ValidationError("Invalid customer_id")
+
+                try:
+                    loan = Loan.objects.get(
+                        account__user=customer,
+                        status="pending"
+                    )
+                except Loan.DoesNotExist:
+                    raise serializers.ValidationError(
+                        "No active loan for this customer"
+                    )
+            else:
+                raise serializers.ValidationError(
+                    "Either loan_id or customer_id is required"
+                )
+
+        if amount > loan.pending_amount():
+            raise serializers.ValidationError(
+                f"Overpayment not allowed. Pending amount is {loan.pending_amount()}"
+            )
+
+        attrs["loan"] = loan
+        return attrs

@@ -29,7 +29,9 @@ ALLOWED_HOSTS = []
 
 
 DJANGO_APPS = [
-    'features'
+    'features',
+    'rest_framework',
+    'rest_framework_simplejwt.token_blacklist'
 ]
 
 # Application definition
@@ -143,3 +145,27 @@ STATIC_URL = 'static/'
 # https://docs.djangoproject.com/en/4.2/ref/settings/#default-auto-field
 
 DEFAULT_AUTO_FIELD = 'django.db.models.BigAutoField'
+
+from datetime import timedelta
+
+SIMPLE_JWT = {
+    # Access token
+    "ACCESS_TOKEN_LIFETIME": timedelta(minutes=5),
+
+    # Refresh token lifetime (resets every refresh)
+    "REFRESH_TOKEN_LIFETIME": timedelta(days=1),
+
+    "ROTATE_REFRESH_TOKENS": True,
+
+    "BLACKLIST_AFTER_ROTATION": True,
+
+    "UPDATE_LAST_LOGIN": True
+}
+
+# Celery Settings
+CELERY_BROKER_URL = 'redis://localhost:6379/0'
+CELERY_RESULT_BACKEND = 'redis://localhost:6379/0'
+CELERY_ACCEPT_CONTENT = ['json']
+CELERY_TASK_SERIALIZER = 'json'
+CELERY_RESULT_SERIALIZER = 'json'
+CELERY_TIMEZONE = 'UTC'
