@@ -39,12 +39,34 @@ class UserCreateSerializer(serializers.ModelSerializer):
             )
         return user
 
+class LoanReadSerializer(serializers.ModelSerializer):
+    pending_amount = serializers.SerializerMethodField()
+
+    class Meta:
+        model = Loan
+        fields = [
+            "id",
+            "total_amount",
+            "amount_paid",
+            "status",
+            "pending_amount",
+            "created_at",
+        ]
+
+    def get_pending_amount(self, obj):
+        return obj.pending_amount()
+
 
 # To Retreice The Customer Details
 class CustomerSerializer(serializers.ModelSerializer):
+    loans = LoanReadSerializer(
+        source="bankaccount.loans",
+        many=True,
+        read_only=True
+    )
     class Meta:
         model = CustomUser
-        fields = ['customer_id', 'email', 'mobile_number', 'role']
+        fields = ['customer_id', 'email', 'mobile_number', 'role', 'loans']
 
 # Login Validation Serializer
 class LoginSerializer(serializers.Serializer):
@@ -190,3 +212,5 @@ class LoanRepaymentSerializer(serializers.Serializer):
 
         attrs["loan"] = loan
         return attrs
+    
+
